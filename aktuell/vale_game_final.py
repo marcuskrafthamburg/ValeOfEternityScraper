@@ -157,8 +157,15 @@ class ValeGame:
     
     def __init__(self, player_names: List[str]):
         self.players = [Player(name, i) for i, name in enumerate(player_names)]
+        
+        # Start-VP-Bonus: Spieler bekommen VP basierend auf Position
+        # Spieler 1 (id=0): 1 VP, Spieler 2 (id=1): 2 VP, etc.
+        for player in self.players:
+            player.victory_points = player.id + 1
+        
         self.current_round = 1
         self.max_rounds = 10
+        self.first_player_index = 0  # Startspieler rotiert jede Runde
         
         # Karten
         self.deck: List[CardData] = []
@@ -524,7 +531,7 @@ class ValeGame:
         # Fhre special_function aus wenn vorhanden
         if card.effect_function:
             try:
-                from vale_card_effects import CARD_EFFECTS
+                from vale_card_effects_final import CARD_EFFECTS
                 effect_func = CARD_EFFECTS.get(card.effect_function)
                 if effect_func:
                     effect_func(self, player)
@@ -532,6 +539,24 @@ class ValeGame:
                     print(f" Funktion '{card.effect_function}' nicht in CARD_EFFECTS gefunden")
             except Exception as e:
                 print(f" Fehler beim Ausfhren von '{card.effect_function}': {e}")
+        
+        # Pruefe ob es eine timing-spezifische Funktion gibt (z.B. effect_wichtel_activation)
+        # Fuer Karten mit mehreren Timings wie Wichtel
+        timing_suffix = f"_{timing.value}"  # z.B. "_activation" oder "_immediate"
+        timing_function_name = f"{card.id}_{timing.value}"  # z.B. "fire_004_activation"
+        
+        # Versuche auch mit Kartennamen (z.B. "effect_wichtel_activation")
+        if card.name:
+            card_name_lower = card.name.lower().replace(" ", "_").replace("Ã¤", "ae").replace("Ã¶", "oe").replace("Ã¼", "ue")
+            timing_function_name_alt = f"effect_{card_name_lower}_{timing.value}"
+            
+            try:
+                from vale_card_effects_final import CARD_EFFECTS
+                timing_effect_func = CARD_EFFECTS.get(timing_function_name_alt)
+                if timing_effect_func:
+                    timing_effect_func(self, player)
+            except:
+                pass  # Keine timing-spezifische Funktion gefunden - OK
     
     # ===== ENDE EFFEKT-INTERPRETER =====
     
@@ -553,15 +578,22 @@ class ValeGame:
         self.phase = "draft"
         cards_per_player = 2
         
+        # Berechne Startspieler basierend auf aktueller Runde
+        # Runde 1: Spieler 0, Runde 2: Spieler 1, etc.
+        self.first_player_index = (self.current_round - 1) % len(self.players)
+        
         # Ziehe Karten auf den Markt
         self.market = []
         for _ in range(len(self.players) * cards_per_player):
             if self.deck:
                 self.market.append(self.deck.pop())
         
-        # Snake-Draft Reihenfolge
+        # Snake-Draft Reihenfolge basierend auf first_player_index
+        # Beispiel: 3 Spieler, first_player_index=1
+        # -> Draft-Order = [1, 2, 0, 0, 2, 1]
         player_ids = list(range(len(self.players)))
-        self.draft_order = player_ids + player_ids[::-1]
+        rotated_ids = player_ids[self.first_player_index:] + player_ids[:self.first_player_index]
+        self.draft_order = rotated_ids + rotated_ids[::-1]
         self.draft_position = 0
         
         # Reset Selections
@@ -609,7 +641,7 @@ class ValeGame:
         self.phase = "action"
     
     def sell_card(self, player: Player, card: CardData) -> bool:
-        """Verkaufe Karte fr Ressourcen (aus drafted_cards)"""
+        """Verkaufe Karte fuer Ressourcen (aus drafted_cards)"""
         if card not in player.drafted_cards:
             return False
         
@@ -625,12 +657,52 @@ class ValeGame:
         stones = rewards.get(card.element, [1])
         overflow = player.add_stones(stones)
         
-        # TODO: Wenn overflow, muss Spieler entscheiden welche Steine er behlt
+        # Wenn overflow: Spieler muss waehlen welche Steine er behaelt
+        if overflow:
+            self._handle_stone_overflow(player, overflow)
         
         player.drafted_cards.remove(card)
         self.discard.append(card)
         
         return True
+    
+    def _handle_stone_overflow(self, player: Player, overflow: List[int]):
+        """
+        Interaktive Auswahl wenn zu viele Steine
+        Spieler waehlt welche Steine er behalten will
+        """
+        print(f"\n Du hast zu viele Steine! ({len(overflow)} Stein(e) zu viel)")
+        print(f"Waehle {len(overflow)} Stein(e) zum Abwerfen:\n")
+        
+        # Zeige alle aktuellen Steine
+        for i, stone in enumerate(player.stones):
+            if stone:
+                value = player.stone_values[stone.base_type]
+                print(f"  [{i}] Stein mit Basis {stone.base_type} (Wert: {value})")
+        
+        # Hole Input
+        discard_cmd = input(f"\nSteine abwerfen (z.B. '0 2' fuer {len(overflow)} Steine) > ")
+        try:
+            discard_indices = [int(x) for x in discard_cmd.split()]
+            
+            if len(discard_indices) != len(overflow):
+                print(f" Fehler: Du musst genau {len(overflow)} Stein(e) abwerfen!")
+                # Wiederhole
+                return self._handle_stone_overflow(player, overflow)
+            
+            # Entferne gewahlte Steine
+            for idx in sorted(discard_indices, reverse=True):
+                if 0 <= idx < len(player.stones) and player.stones[idx]:
+                    player.stones[idx] = None
+                else:
+                    print(f" Fehler: Ungueltiger Index {idx}!")
+                    return self._handle_stone_overflow(player, overflow)
+            
+            print(f"\n {len(overflow)} Stein(e) abgeworfen!")
+            
+        except (ValueError, IndexError):
+            print(" Fehler: Ungueltige Eingabe!")
+            return self._handle_stone_overflow(player, overflow)
     
     def tame_card(self, player: Player, card: CardData) -> bool:
         """Zhme Karte (drafted_cards  hand)"""
@@ -763,7 +835,7 @@ class ValeGame:
         return None
     
     def next_round(self):
-        """Nchste Runde"""
+        """Naechste Runde"""
         self.current_round += 1
         
         # Erweitere Tableau
@@ -932,7 +1004,7 @@ def interactive_draft_phase(game: ValeGame):
         
         print(f"\n{current_player.name} ist dran! Whle 1 Karte:\n")
         
-        # Zeige verfgbare Karten
+        # Zeige verfuegbare Karten
         for i, card in enumerate(game.market, 1):
             element = format_element(card.element)
             print(f"[{i}] {card.name} ({element}, Kosten: {card.cost})")
@@ -941,7 +1013,7 @@ def interactive_draft_phase(game: ValeGame):
             print()
         
         display_separator("-")
-        print(f"Befehle: [1-{len(game.market)}] Karte whlen | [u] Undo | [?] Hilfe")
+        print(f"Befehle: [1-{len(game.market)}] Karte waehlen | [u] Rueckgaengig | [?] Hilfe")
         
         # Input
         cmd = get_user_input()
@@ -950,18 +1022,18 @@ def interactive_draft_phase(game: ValeGame):
             print("\nSpiel beendet.")
             return False
         
-        elif cmd == "u" or cmd == "undo":
+        elif cmd == "u" or cmd == "rueckgaengig":
             if undo_manager.restore_snapshot(game):
-                print("\n Zug rckgngig gemacht!")
+                print("\n Zug rueckgaengig gemacht!")
                 input("\nWeiter mit ENTER...")
             else:
-                print("\n Kein Undo verfgbar!")
+                print("\n Kein Undo verfuegbar!")
                 input("\nWeiter mit ENTER...")
         
-        elif cmd == "?" or cmd == "help":
+        elif cmd == "?" or cmd == "hilfe":
             print("\nHILFE:")
-            print("  [1-4] - Karte aus dem Market whlen")
-            print("  [u] - Letzten Zug rckgngig machen")
+            print(f"  [1-{len(game.market)}] - Karte aus dem Market waehlen")
+            print("  [u] - Letzten Zug rueckgaengig machen")
             print("  [?] - Diese Hilfe anzeigen")
             input("\nWeiter mit ENTER...")
         
@@ -973,7 +1045,7 @@ def interactive_draft_phase(game: ValeGame):
                     # Snapshot VOR der Aktion
                     undo_manager.save_snapshot(game)
                     
-                    # Fhre Draft-Pick aus
+                    # Fuehre Draft-Pick aus
                     card = game.market[card_num - 1]
                     success = game.draft_pick(card)
                     
@@ -1014,10 +1086,8 @@ def interactive_action_phase(game: ValeGame, player: Player):
         
         display_separator("-")
         print("Befehle:")
-        print("  [s] SELL drafted card  | [t] TAME drafted card")
-        print("  [b] SUMMON from hand   | [f] FREE creature")
-        print("  [1-9] Tableau Details  | [d] Discard Details")
-        print("  [u] UNDO | [n] Nchste Phase")
+        print("  [v] Verkaufen  | [z] Zaehmen     | [b] Beschwoeren | [f] Freilassen")
+        print("  [t] Tableau    | [a] Ablagestapel | [u] Rueckgaengig | [x] Zug beenden")
         
         # Input
         cmd = get_user_input()
@@ -1025,21 +1095,28 @@ def interactive_action_phase(game: ValeGame, player: Player):
         if cmd == "quit" or cmd == "q":
             return False
         
-        elif cmd == "n" or cmd == "next":
-            print("\n Action-Phase beendet!")
+        elif cmd == "x" or cmd == "weiter":
+            # Pruefe ob alle drafted_cards verarbeitet wurden
+            if player.drafted_cards:
+                print("\n Du musst alle drafted cards verkaufen oder zaehmen!")
+                print(f"   Noch {len(player.drafted_cards)} Karte(n) im Draft.")
+                input("\nWeiter mit ENTER...")
+                continue
+            
+            print("\n Zug beendet!")
             input("\nWeiter mit ENTER...")
             break
         
-        elif cmd == "u" or cmd == "undo":
+        elif cmd == "u" or cmd == "rueckgaengig":
             if undo_manager.restore_snapshot(game):
-                print("\n Zug rckgngig gemacht!")
+                print("\n Zug rueckgaengig gemacht!")
                 input("\nWeiter mit ENTER...")
             else:
-                print("\n Kein Undo verfgbar!")
+                print("\n Kein Undo verfuegbar!")
                 input("\nWeiter mit ENTER...")
         
-        elif cmd == "s" or cmd == "sell":
-            # SELL: drafted_cards  discard (+Steine)
+        elif cmd == "v" or cmd == "verkaufen":
+            # VERKAUFEN: drafted_cards  discard (+Steine)
             if not player.drafted_cards:
                 print("\n Keine drafted cards zum Verkaufen!")
                 input("\nWeiter mit ENTER...")
@@ -1066,20 +1143,21 @@ def interactive_action_phase(game: ValeGame, player: Player):
                         print("\n Verkauf fehlgeschlagen!")
                         input("\nWeiter mit ENTER...")
                 else:
-                    print(f"\n Ungltige Nummer!")
+                    print(f"\n Ungueltige Nummer!")
                     input("\nWeiter mit ENTER...")
             except ValueError:
-                print(f"\n Ungltige Eingabe!")
+                print(f"\n Ungueltige Eingabe!")
                 input("\nWeiter mit ENTER...")
         
-        elif cmd == "t" or cmd == "tame":
+        elif cmd == "z" or cmd == "zaehmen":
             # TAME: drafted_cards  hand
+            # ZAEHMEN: drafted_cards  hand
             if not player.drafted_cards:
-                print("\n Keine drafted cards zum Zhmen!")
+                print("\n Keine drafted cards zum Zaehmen!")
                 input("\nWeiter mit ENTER...")
                 continue
             
-            print("\nWelche Karte zhmen?")
+            print("\nWelche Karte zaehmen?")
             for i, card in enumerate(player.drafted_cards, 1):
                 print(f"[{i}] {card.name}")
             
@@ -1094,48 +1172,47 @@ def interactive_action_phase(game: ValeGame, player: Player):
                     success = game.tame_card(player, card)
                     
                     if success:
-                        print(f"\n {card.name} gezhmt!")
+                        print(f"\n {card.name} gezaehmt!")
                         input("\nWeiter mit ENTER...")
                     else:
-                        print("\n Zhmen fehlgeschlagen!")
+                        print("\n Zaehmen fehlgeschlagen!")
                         input("\nWeiter mit ENTER...")
                 else:
-                    print(f"\n Ungltige Nummer!")
+                    print(f"\n Ungueltige Nummer!")
                     input("\nWeiter mit ENTER...")
             except ValueError:
-                print(f"\n Ungltige Eingabe!")
+                print(f"\n Ungueltige Eingabe!")
                 input("\nWeiter mit ENTER...")
         
-        elif cmd == "b" or cmd == "summon":
-            # SUMMON: hand  tableau (bezahle mit Steinen)
+        elif cmd == "b" or cmd == "beschwoeren":
+            # BESCHWOEREN: hand  tableau (bezahle mit Steinen)
             if not player.hand:
                 print("\n Keine Karten auf der Hand!")
                 input("\nWeiter mit ENTER...")
                 continue
             
-            print("\nWelche Karte beschwren?")
-            for i, card in enumerate(player.hand):
-                letter = chr(ord('a') + i)
-                print(f"[{letter}] {card.name} (Kosten: {card.cost})")
+            print("\nWelche Karte beschwoeren?")
+            for i, card in enumerate(player.hand, 1):
+                print(f"[{i}] {card.name} (Kosten: {card.cost})")
             
             summon_cmd = get_user_input("Karte > ")
             
-            # Parse letter (a, b, c, ...)
-            if len(summon_cmd) == 1 and summon_cmd.isalpha():
-                card_idx = ord(summon_cmd) - ord('a')
-                if 0 <= card_idx < len(player.hand):
-                    card = player.hand[card_idx]
+            # Parse number (1, 2, 3, ...)
+            try:
+                card_num = int(summon_cmd)
+                if 1 <= card_num <= len(player.hand):
+                    card = player.hand[card_num - 1]
                     
                     # Kann der Spieler bezahlen?
                     total = player.get_stone_value()
                     if total < card.cost:
-                        print(f"\n Nicht genug Steine! Bentigt: {card.cost}, Verfgbar: {total}")
+                        print(f"\n Nicht genug Steine! Benoetigt: {card.cost}, Verfuegbar: {total}")
                         input("\nWeiter mit ENTER...")
                         continue
                     
-                    # Whle Steine
-                    print(f"\nBeschwre {card.name} (Kosten: {card.cost})")
-                    print("Whle Steine (z.B. '0 1' fr die ersten zwei Steine):")
+                    # Waehle Steine
+                    print(f"\nBeschwoere {card.name} (Kosten: {card.cost})")
+                    print("Waehle Steine (z.B. '0 1' fuer die ersten zwei Steine):")
                     
                     for i, stone in enumerate(player.stones):
                         if stone:
@@ -1146,7 +1223,7 @@ def interactive_action_phase(game: ValeGame, player: Player):
                     try:
                         stone_indices = [int(x) for x in stones_cmd.split()]
                         
-                        # Prfe ob genug Wert
+                        # Pruefe ob genug Wert
                         paid_value = sum(player.stone_values[player.stones[i].base_type] 
                                        for i in stone_indices 
                                        if i < len(player.stones) and player.stones[i])
@@ -1161,24 +1238,24 @@ def interactive_action_phase(game: ValeGame, player: Player):
                                 print(f"\n {card.name} beschworen!")
                                 input("\nWeiter mit ENTER...")
                             else:
-                                print("\n Beschwrung fehlgeschlagen!")
+                                print("\n Beschwoerung fehlgeschlagen!")
                                 input("\nWeiter mit ENTER...")
                         else:
-                            print(f"\n Nicht genug Wert! Bentigt: {card.cost}, Bezahlt: {paid_value}")
+                            print(f"\n Nicht genug Wert! Benoetigt: {card.cost}, Bezahlt: {paid_value}")
                             input("\nWeiter mit ENTER...")
                     
                     except (ValueError, IndexError):
-                        print(f"\n Ungltige Stein-Auswahl!")
+                        print(f"\n Ungueltige Stein-Auswahl!")
                         input("\nWeiter mit ENTER...")
                 else:
-                    print(f"\n Ungltige Karte!")
+                    print(f"\n Ungueltige Karte!")
                     input("\nWeiter mit ENTER...")
-            else:
-                print(f"\n Ungltige Eingabe!")
+            except ValueError:
+                print(f"\n Ungueltige Eingabe!")
                 input("\nWeiter mit ENTER...")
         
-        elif cmd == "f" or cmd == "free":
-            # FREE: tableau  discard (-Steine)
+        elif cmd == "f" or cmd == "freilassen":
+            # FREILASSEN: tableau  discard (-Steine)
             if not player.tableau:
                 print("\n Kein Tableau zum Freilassen!")
                 input("\nWeiter mit ENTER...")
@@ -1196,7 +1273,7 @@ def interactive_action_phase(game: ValeGame, player: Player):
                     undo_manager.save_snapshot(game)
                     
                     card = player.tableau[card_num - 1]
-                    success = game.free_creature(player, card)
+                    success = game.free_card(player, card, [])  # TODO: Stone selection
                     
                     if success:
                         print(f"\n {card.name} freigelassen!")
@@ -1205,49 +1282,132 @@ def interactive_action_phase(game: ValeGame, player: Player):
                         print("\n Freilassen fehlgeschlagen!")
                         input("\nWeiter mit ENTER...")
                 else:
-                    print(f"\n Ungltige Nummer!")
+                    print(f"\n Ungueltige Nummer!")
                     input("\nWeiter mit ENTER...")
             except ValueError:
-                print(f"\n Ungltige Eingabe!")
+                print(f"\n Ungueltige Eingabe!")
                 input("\nWeiter mit ENTER...")
         
-        elif cmd == "d" or cmd == "discard":
-            # Zeige Discard Detail
+        elif cmd == "t" or cmd == "tableau":
+            # Zeige Tableau-Auswahl
+            print("\nWelches Tableau anzeigen?")
+            for i, p in enumerate(game.players, 1):
+                marker = " (DU)" if p.id == player.id else ""
+                print(f"[{i}] {p.name}{marker}")
+            
+            tableau_cmd = get_user_input("Spieler > ")
+            try:
+                player_num = int(tableau_cmd)
+                if 1 <= player_num <= len(game.players):
+                    display_tableau_detail_view(game.players[player_num - 1])
+                    input("\nWeiter mit ENTER...")
+                else:
+                    print(f"\n Ungueltiger Spieler!")
+                    input("\nWeiter mit ENTER...")
+            except ValueError:
+                print(f"\n Ungueltige Eingabe!")
+                input("\nWeiter mit ENTER...")
+        
+        elif cmd == "a" or cmd == "ablage":
+            # Zeige Ablagestapel Detail
             display_discard_detail_view(game)
             input("\nWeiter mit ENTER...")
         
-        elif cmd.isdigit():
-            # Zeige Tableau eines Spielers
-            player_num = int(cmd)
-            if 1 <= player_num <= len(game.players):
-                display_tableau_detail_view(game.players[player_num - 1])
-                input("\nWeiter mit ENTER...")
-            else:
-                print(f"\n Ungltiger Spieler!")
-                input("\nWeiter mit ENTER...")
-        
         else:
-            print(f"\n Ungltige Eingabe: {cmd}")
+            print(f"\n Ungueltige Eingabe: {cmd}")
+            print("Tipp: [v] Verkaufen, [z] Zaehmen, [b] Beschwoeren, [f] Freilassen")
+            print("      [t] Tableau, [a] Ablage, [u] Rueckgaengig, [x] Zug beenden")
             input("\nWeiter mit ENTER...")
+
     
     return True
 
 def interactive_activation_phase(game: ValeGame):
     """
     Interaktive Activation-Phase
-    Spieler whlen Reihenfolge ihrer ACTIVATION-Effekte
+    Jeder Spieler aktiviert seine ACTIVATION-Effekte (Reihenfolge waehlbar)
     """
-    display_header(game.current_round)
-    display_all_players(game, -1)
-    display_phase_header("Activation-Phase")
+    game.phase = "activation"
     
-    print("\nAlle ACTIVATION-Effekte werden ausgefhrt...\n")
+    # Gehe durch jeden Spieler
+    for player in game.players:
+        # Finde alle Karten mit ACTIVATION
+        activation_cards = [c for c in player.tableau 
+                           if c.has_timing(EffectTiming.ACTIVATION)]
+        
+        if not activation_cards:
+            continue  # Dieser Spieler hat keine ACTIVATION-Karten
+        
+        # Zeige Spieler-Turn
+        while activation_cards:
+            display_header(game.current_round)
+            display_all_players(game, player.id)
+            display_phase_header("Activation-Phase")
+            
+            print(f"\n{player.name} ist dran!\n")
+            print("ACTIVATION-Effekte im Tableau:")
+            
+            for i, card in enumerate(activation_cards, 1):
+                element = format_element(card.element)
+                print(f"[{i}] {card.name} ({element})")
+                if card.notes:
+                    print(f"    {card.notes}")
+                print()
+            
+            display_separator("-")
+            if len(activation_cards) == 1:
+                print("Befehle: [1] Effekt aktivieren | [u] Rueckgaengig")
+            else:
+                print(f"Befehle: [1-{len(activation_cards)}] Effekt aktivieren | [u] Rueckgaengig")
+            
+            cmd = get_user_input()
+            
+            if cmd == "quit" or cmd == "q":
+                return False
+            
+            elif cmd == "u" or cmd == "rueckgaengig":
+                if undo_manager.restore_snapshot(game):
+                    print("\n Zug rueckgaengig gemacht!")
+                    input("\nWeiter mit ENTER...")
+                    # Reload activation_cards nach Undo
+                    activation_cards = [c for c in player.tableau 
+                                      if c.has_timing(EffectTiming.ACTIVATION)]
+                else:
+                    print("\n Kein Undo verfuegbar!")
+                    input("\nWeiter mit ENTER...")
+            
+            else:
+                # Versuche Kartennummer zu parsen
+                try:
+                    card_num = int(cmd)
+                    if 1 <= card_num <= len(activation_cards):
+                        # Snapshot VOR der Aktion
+                        undo_manager.save_snapshot(game)
+                        
+                        card = activation_cards[card_num - 1]
+                        
+                        # Pruefe ob ausfuehrbar
+                        if card.can_execute_effect(game, player, EffectTiming.ACTIVATION):
+                            # Fuehre Effekt aus
+                            game.execute_card_effect(card, player, EffectTiming.ACTIVATION)
+                            
+                            print(f"\n {card.name} aktiviert!")
+                            input("\nWeiter mit ENTER...")
+                            
+                            # Entferne aus Liste (wurde aktiviert)
+                            activation_cards.remove(card)
+                        else:
+                            print(f"\n {card.name} kann nicht aktiviert werden!")
+                            input("\nWeiter mit ENTER...")
+                    else:
+                        print(f"\n Ungueltige Nummer!")
+                        input("\nWeiter mit ENTER...")
+                except ValueError:
+                    print(f"\n Ungueltige Eingabe: {cmd}")
+                    input("\nWeiter mit ENTER...")
     
-    # Fr jetzt: Automatisch ausfhren
-    # TODO: Spter kann Spieler Reihenfolge whlen
-    game.start_activation_phase()
-    
-    print(" Activation-Phase abgeschlossen!")
+    # Alle Spieler fertig
+    print("\n Activation-Phase abgeschlossen!")
     input("\nWeiter mit ENTER...")
     
     return True
@@ -1318,15 +1478,20 @@ def display_player_summary(player, is_active=False):
     name_line = f"SPIELER {player.id + 1}: {player.name} {marker}"
     
     stones_display = format_stone_display(player)
+    hand_size = len(player.hand)
     tableau_size = f"{len(player.tableau)}/{player.max_tableau_size}"
     
-    info_line = f"VP: {player.victory_points}    Steine: {stones_display}    Tableau: {tableau_size}"
+    info_line = f"VP: {player.victory_points}  |  Steine: {stones_display}  |  Hand: {hand_size}"
     
     # Tableau-Namen (nur erste 3, dann ...)
     tableau_names = [c.name for c in player.tableau[:3]]
     if len(player.tableau) > 3:
         tableau_names.append("...")
-    tableau_line = f"Tableau: {', '.join(tableau_names)}" if tableau_names else "Tableau: (leer)"
+    
+    if tableau_names:
+        tableau_line = f"Tableau ({tableau_size}): {', '.join(tableau_names)}"
+    else:
+        tableau_line = f"Tableau ({tableau_size}): (leer)"
     
     # Box
     box_width = 67
@@ -1393,14 +1558,14 @@ def display_hand(player):
     print(f"| {f'HAND ({count} Karten)':<{box_width - 4}} |")
     print("+" + "-" * (box_width - 2) + "+")
     
-    for i, card in enumerate(player.hand):
-        letter = chr(ord('a') + i)  # a, b, c, ...
+    for i, card in enumerate(player.hand, 1):
         element = format_element(card.element)
-        line = f"[{letter}] {card.name} ({element}, ${card.cost})"
+        line = f"[{i}] {card.name} ({element}, ${card.cost})"
         print(f"| {line:<{box_width - 4}} |")
     
     print("+" + "-" * (box_width - 2) + "+")
     print()
+
 
 def display_tableau_summary(player):
     """Zeige Tableau (Kurzversion)"""
@@ -1545,7 +1710,15 @@ def display_round_end(game):
     
     print("ZWISCHENSTAND:")
     for player in sorted(game.players, key=lambda p: p.victory_points, reverse=True):
-        print(f"  {player.name}: {player.victory_points} VP | {len(player.tableau)} Kreaturen")
+        # Sammle Stein-Typen
+        stone_types = [str(s.base_type) for s in player.stones if s is not None]
+        stones_str = ", ".join(stone_types) if stone_types else "(keine)"
+        
+        hand_count = len(player.hand)
+        tableau_size = f"{len(player.tableau)}/{player.max_tableau_size}"
+        
+        print(f"  {player.name}:")
+        print(f"    VP: {player.victory_points}  |  Tableau: {tableau_size}  |  Steine: {stones_str}  |  Hand: {hand_count}")
     print()
 
 def display_game_end(game, winner):
@@ -1614,7 +1787,12 @@ def play_game(player_names):
             return None
         
         # ===== ACTION PHASE =====
-        for player in game.players:
+        # Reihenfolge basiert auf first_player_index (wie beim Draft)
+        player_ids = list(range(len(game.players)))
+        action_order = player_ids[game.first_player_index:] + player_ids[:game.first_player_index]
+        
+        for player_id in action_order:
+            player = game.players[player_id]
             success = interactive_action_phase(game, player)
             if not success:  # Quit
                 return None

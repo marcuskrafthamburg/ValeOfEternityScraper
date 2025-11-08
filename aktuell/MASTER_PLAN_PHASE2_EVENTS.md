@@ -460,6 +460,23 @@ if __name__ == "__main__":
 ##  UPDATE-PROTOKOLL
 ## [UPDATE] UPDATE-PROTOKOLL
 
+**2025-11-08 17:00:** ARCHITEKTUR BEREINIGT - Doppelte Effekte gefixt! [FIX]
+- [OK] Walküre, Boreas, Ifrit korrigiert (VP statt Steine)
+- [OK] Redundante Funktionen gelöscht (78 → 32 Funktionen)
+- [OK] Saubere Architektur: 38 einfache (actions) + 32 komplexe (functions)
+- [OK] KEINE Doppel-Ausführung mehr!
+- [OK] Kartenbeschreibungen erstellt und korrigiert
+- [DONE] Phase 2 komplett abgeschlossen!
+
+**2025-11-08 16:30:** BUGFIXES NACH ERSTEM SPIELTEST! [FIX]
+- [OK] Start-VP-Bonus implementiert (Spieler 1=1VP, 2=2VP, 3=3VP, 4=4VP)
+- [OK] Draft-Rotation gefixt (Startspieler rotiert jede Runde korrekt)
+- [OK] Action-Phase blockiert wenn drafted_cards noch da sind
+- [OK] Deutsche Befehle: verkaufen/zaehmen/beschwoeren/freilassen/rueckgaengig
+- [OK] "Zug beenden" statt "Naechste Phase"
+- [OK] Erweiterte Zwischenstand-Anzeige (VP, Steine, Hand, Tableau)
+- [OK] Tableau-Ansicht fuer alle Spieler
+
 **2025-10-28 18:15:** UMLAUT-FIX - Encoding-Problem behoben! [FIX]
 - [OK] Alle Umlaute ersetzt: ae->ae, oe->oe, ue->ue, ss->ss
 - [OK] In allen 3 Dateien durchgefuehrt
