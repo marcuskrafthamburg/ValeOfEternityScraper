@@ -25,7 +25,37 @@ def recall_card(game: ValeGame, player: Player, card: CardData):
         player.tableau.remove(card)
         player.hand.append(card)
 
+# ===== TIMING-SPEZIFISCHE FUNKTIONEN FÜR KARTEN MIT MEHREREN TIMINGS =====
+
+def effect_wichtel(game: ValeGame, player: Player):
+    """Wichtel ACTIVATION: Zurückrufen (IMMEDIATE wird über effect_actions gehandhabt)"""
+    wichtel = next((c for c in player.tableau if c.name == "Wichtel"), None)
+    if wichtel:
+        recall_card(game, player, wichtel)
+
+def effect_undine(game: ValeGame, player: Player):
+    """Undine ACTIVATION: Zurückrufen (IMMEDIATE wird über effect_actions gehandhabt)"""
+    undine = next((c for c in player.tableau if c.name == "Undine"), None)
+    if undine:
+        recall_card(game, player, undine)
+
+def effect_schlammiger_schleim(game: ValeGame, player: Player):
+    """Schlammiger Schleim ACTIVATION: Zurückrufen (IMMEDIATE wird über effect_actions gehandhabt)"""
+    schleim = next((c for c in player.tableau if c.name == "Schlammiger Schleim"), None)
+    if schleim:
+        recall_card(game, player, schleim)
+
+def effect_luftgeist(game: ValeGame, player: Player):
+    """Luftgeist ACTIVATION: Zurückrufen (IMMEDIATE wird über effect_actions gehandhabt)"""
+    luftgeist = next((c for c in player.tableau if c.name == "Luftgeist"), None)
+    if luftgeist:
+        recall_card(game, player, luftgeist)
+
 # ===== CAN_EXECUTE FUNKTIONEN =====
+
+def can_execute_wassergeist(game: ValeGame, player: Player, timing: EffectTiming) -> bool:
+    """Wassergeist braucht mindestens 1x[3]"""
+    return any(stone and stone.base_type == 3 for stone in player.stones)
 
 def can_execute_medusa(game: ValeGame, player: Player, timing: EffectTiming) -> bool:
     """Medusa braucht mindestens 1 Karte auf Hand"""
@@ -85,7 +115,7 @@ def can_execute_waldgeist(game: ValeGame, player: Player, timing: EffectTiming) 
     return len(player.hand) > 0
 
 def can_execute_asmodeus(game: ValeGame, player: Player, timing: EffectTiming) -> bool:
-    """Asmodeus braucht mindestens 1 Kreatur mit IMMEDIATE und Kosten ≤2"""
+    """Asmodeus braucht mindestens 1 Kreatur mit IMMEDIATE und Kosten Ã¢â€°Â¤2"""
     return any(c.has_timing(EffectTiming.IMMEDIATE) and c.cost <= 2 and c.name != "Asmodeus" 
                for c in player.tableau)
 
@@ -107,6 +137,11 @@ def can_execute_aeris(game: ValeGame, player: Player, timing: EffectTiming) -> b
     """Aeris braucht: mindestens 1 andere Kreatur im Tableau"""
     return any(c.name != "Aeris" for c in player.tableau)
 
+def can_execute_erhabener_djinn(game: ValeGame, player: Player, timing: EffectTiming) -> bool:
+    """Erhabener Djinn braucht: mindestens 1 andere ACTIVATION-Kreatur im Tableau"""
+    return any(c.has_timing(EffectTiming.ACTIVATION) and c.name != "Erhabener Djinn" 
+               for c in player.tableau)
+
 # ===== KOMPLEXE KARTENEFFEKTE (32 Karten) =====
 
 # --- FEUER (4 komplexe) ---
@@ -123,7 +158,7 @@ def effect_phoenix(game: ValeGame, player: Player):
     pass
 
 def effect_asmodeus(game: ValeGame, player: Player):
-    """Asmodeus (Kosten 4, ACTIVATION): Zurueckrufen: 1 Kreatur mit IMMEDIATE und Kosten ≤2"""
+    """Asmodeus (Kosten 4, ACTIVATION): Zurueckrufen: 1 Kreatur mit IMMEDIATE und Kosten Ã¢â€°Â¤2"""
     eligible = [c for c in player.tableau 
                 if c.has_timing(EffectTiming.IMMEDIATE) and c.cost <= 2 and c.name != "Asmodeus"]
     
@@ -136,7 +171,7 @@ def effect_asmodeus(game: ValeGame, player: Player):
     
     decision = Decision(
         decision_type="choose_card",
-        prompt="Waehle 1 Kreatur zum Zurueckrufen (IMMEDIATE, Kosten ≤2)",
+        prompt="Waehle 1 Kreatur zum Zurueckrufen (IMMEDIATE, Kosten Ã¢â€°Â¤2)",
         options=eligible,
         min_choices=1,
         max_choices=1,
@@ -161,36 +196,86 @@ def effect_hae_tae(game: ValeGame, player: Player):
     pass
 
 def effect_hydra(game: ValeGame, player: Player):
-    """Hydra (Kosten 4, IMMEDIATE): Waehle 2 von 4 Optionen"""
+    """Hydra (Kosten 4, IMMEDIATE): Waehle 2 von 4 Optionen - SEQUENZIELL"""
     
-    options = [
+    all_options = [
         {"name": "Erhalte [6]", "action": "get_6"},
         {"name": "Ziehe 1 Kreatur", "action": "draw"},
         {"name": "Erhalte [3], [3]", "action": "get_3_3"},
         {"name": "Erhalte 4 VP", "action": "get_vp"}
     ]
     
-    def apply_choices(choices: List[int]):
-        for choice in choices:
-            if choice == 0:
+    # ERSTE Entscheidung
+    def after_first_choice(choices: List[int]):
+        first_choice = choices[0]
+        
+        # Fuehre erste Option aus und ZEIGE Ergebnis
+        if first_choice == 0:
+            player.add_stones([6])
+            print("   >> Du erhaeltst [6]")
+        elif first_choice == 1:
+            if game.deck:
+                card = game.deck.pop()
+                player.hand.append(card)
+                print(f"   >> Du ziehst: {card.name}")  # âœ… SICHTBAR!
+            else:
+                print("   >> Deck ist leer!")
+        elif first_choice == 2:
+            player.add_stones([3, 3])
+            print("   >> Du erhaeltst [3], [3]")
+        elif first_choice == 3:
+            player.victory_points += 4
+            print("   >> Du erhaeltst 4 VP")
+        
+        print()  # Leerzeile vor 2. Entscheidung
+        
+        # ZWEITE Entscheidung (ohne erste Option)
+        remaining_options = [opt for i, opt in enumerate(all_options) if i != first_choice]
+        
+        def after_second_choice(choices2: List[int]):
+            # Map zurÃ¼ck zum original index
+            remaining_indices = [i for i in range(len(all_options)) if i != first_choice]
+            second_choice = remaining_indices[choices2[0]]
+            
+            # Fuehre zweite Option aus und ZEIGE Ergebnis
+            if second_choice == 0:
                 player.add_stones([6])
-            elif choice == 1:
-                draw_card(game, player, 1)
-            elif choice == 2:
+                print("   >> Du erhaeltst [6]")
+            elif second_choice == 1:
+                if game.deck:
+                    card = game.deck.pop()
+                    player.hand.append(card)
+                    print(f"   >> Du ziehst: {card.name}")
+                else:
+                    print("   >> Deck ist leer!")
+            elif second_choice == 2:
                 player.add_stones([3, 3])
-            elif choice == 3:
+                print("   >> Du erhaeltst [3], [3]")
+            elif second_choice == 3:
                 player.victory_points += 4
+                print("   >> Du erhaeltst 4 VP")
+            
+            print()  # Leerzeile nach Hydra
+        
+        decision2 = Decision(
+            decision_type="choose_options",
+            prompt="Hydra - Waehle 2. Option",
+            options=remaining_options,
+            min_choices=1,
+            max_choices=1,
+            player_id=player.id
+        )
+        game.request_decision(decision2, after_second_choice)
     
-    decision = Decision(
+    decision1 = Decision(
         decision_type="choose_options",
-        prompt="Waehle 2 Optionen",
-        options=options,
-        min_choices=2,
-        max_choices=2,
+        prompt="Hydra - Waehle 1. Option (von 4)",
+        options=all_options,
+        min_choices=1,
+        max_choices=1,
         player_id=player.id
     )
-    
-    game.request_decision(decision, apply_choices)
+    game.request_decision(decision1, after_first_choice)
 
 def effect_kappa(game: ValeGame, player: Player):
     """Kappa (Kosten 1, PERSISTENT): Event-System"""
@@ -252,6 +337,7 @@ def effect_leviathan(game: ValeGame, player: Player):
                        if any(c.element == Element.DRAGON for c in p.tableau)]
     
     if not eligible_players:
+        print("   Leviathan: Niemand hat [DRAGON]-Kreaturen zum Ablegen.")
         return
     
     def after_player_choice(player_choices: List[int]):
@@ -291,6 +377,7 @@ def effect_goblin(game: ValeGame, player: Player):
     eligible_players = [p for p in game.players if p.victory_points > 0]
     
     if not eligible_players:
+        print("   Gust: Niemand hat [EARTH]-Kreaturen zum Ablegen.")
         return
     
     def apply_choice(choices: List[int]):
@@ -556,6 +643,7 @@ def effect_gust(game: ValeGame, player: Player):
                        if any(c.element == Element.EARTH for c in p.tableau)]
     
     if not eligible_players:
+        print("   Marina: Niemand hat [FIRE]-Kreaturen zum Ablegen.")
         return
     
     def after_player_choice(player_choices: List[int]):
@@ -595,6 +683,7 @@ def effect_ember(game: ValeGame, player: Player):
                        if any(c.element == Element.WATER for c in p.tableau)]
     
     if not eligible_players:
+        print("   Ember: Niemand hat [WASSER]-Kreaturen zum Ablegen.")
         return
     
     def after_player_choice(player_choices: List[int]):
@@ -670,12 +759,14 @@ def effect_scorch(game: ValeGame, player: Player):
                 if c.has_timing(EffectTiming.IMMEDIATE) and c.name != "Scorch"]
     
     if not eligible:
+        print("   Scorch: Keine anderen IMMEDIATE-Kreaturen im Tableau.")
         return
     
     def apply_choice(choices: List[int]):
         card = eligible[choices[0]]
-        if card.effect_function:
-            card.effect_function(game, player)
+        print(f"   >> Kopiere Effekt von {card.name}")
+        # FÃ¼hre IMMEDIATE Effekt aus (egal ob effect_function oder effect_actions)
+        game.execute_card_effect(card, player, EffectTiming.IMMEDIATE)
     
     decision = Decision(
         decision_type="choose_card",
@@ -696,6 +787,7 @@ def effect_marina(game: ValeGame, player: Player):
                        if any(c.element == Element.FIRE for c in p.tableau)]
     
     if not eligible_players:
+        print("   Boulder: Niemand hat [AIR]-Kreaturen zum Ablegen.")
         return
     
     def after_player_choice(player_choices: List[int]):
@@ -795,6 +887,12 @@ def effect_aeris(game: ValeGame, player: Player):
 # ===== CARD_EFFECTS MAPPING =====
 
 CARD_EFFECTS = {
+    # TIMING-SPEZIFISCHE FUNKTIONEN (Karten mit IMMEDIATE + ACTIVATION)
+    "effect_wichtel": effect_wichtel,
+    "effect_undine": effect_undine,
+    "effect_schlammiger_schleim": effect_schlammiger_schleim,
+    "effect_luftgeist": effect_luftgeist,
+    
     # FEUER (4)
     "effect_sukkubus": effect_sukkubus,
     "effect_phoenix": effect_phoenix,
@@ -836,4 +934,23 @@ CARD_EFFECTS = {
     "effect_marina": effect_marina,
     "effect_boulder": effect_boulder,
     "effect_aeris": effect_aeris,
+    
+    # CAN_EXECUTE FUNKTIONEN
+    "can_execute_wassergeist": can_execute_wassergeist,
+    "can_execute_medusa": can_execute_medusa,
+    "can_execute_schneckenmaid": can_execute_schneckenmaid,
+    "can_execute_charybdis": can_execute_charybdis,
+    "can_execute_brennender_schaedel": can_execute_brennender_schaedel,
+    "can_execute_boulder": can_execute_boulder,
+    "can_execute_gust": can_execute_gust,
+    "can_execute_ember": can_execute_ember,
+    "can_execute_marina": can_execute_marina,
+    "can_execute_leviathan": can_execute_leviathan,
+    "can_execute_waldgeist": can_execute_waldgeist,
+    "can_execute_asmodeus": can_execute_asmodeus,
+    "can_execute_mimik": can_execute_mimik,
+    "can_execute_junger_waldgeist": can_execute_junger_waldgeist,
+    "can_execute_drachenei": can_execute_drachenei,
+    "can_execute_aeris": can_execute_aeris,
+    "can_execute_erhabener_djinn": can_execute_erhabener_djinn,
 }

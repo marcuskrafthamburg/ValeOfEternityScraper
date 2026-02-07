@@ -460,11 +460,110 @@ if __name__ == "__main__":
 ##  UPDATE-PROTOKOLL
 ## [UPDATE] UPDATE-PROTOKOLL
 
+**2025-11-24 22:15:** WASSERRIESE DOPPEL-AUSFÜHRUNG + STONE.VALUE CRASH GEFIXT! [CRITICAL FIX]
+- [OK] Stone hat kein 'value' Attribut mehr → add_vp_per_stone verwendet player.stone_values
+- [OK] effect_actions werden nach Timing gefiltert (IMMEDIATE vs PERSISTENT)
+- [OK] IMMEDIATE_ACTIONS: add_stones, add_vp, draw, etc. (nur bei IMMEDIATE)
+- [OK] PERSISTENT_ACTIONS: add_stone_modifier, add_cost_modifier, expand_stone_slots (nur bei PERSISTENT)
+- [OK] Wasserriese IMMEDIATE: +2x[3] wird nur 1x ausgeführt ✅
+- [OK] Wasserriese PERSISTENT: [3]=4, [6]=7 funktioniert ✅
+- [OK] Erhabene Yuki Onna funktioniert (add_vp_per_stone mit use_value=True) ✅
+- [INFO] Bug trat auf weil execute_card_effect alle Actions bei beiden Timings ausführte
+
+**2025-11-24 22:00:** PEGASUS COST-MODIFIER IMPLEMENTIERT! [FEATURE]
+- [OK] Player.cost_modifier Feld hinzugefügt
+- [OK] Player.get_card_cost() Methode implementiert (berechnet actual_cost)
+- [OK] apply_stone_modifiers() erweitert für Pegasus (-1) und Hippogreif (-2)
+- [OK] summon_card() verwendet get_card_cost() statt card.cost
+- [OK] interactive_action_phase() ruft apply_stone_modifiers() zu Beginn auf
+- [OK] cost==0 Check verwendet actual_cost statt card.cost
+- [OK] Anzeige zeigt "Kosten: 4 → 3" wenn Modifier aktiv
+- [INFO] Pegasus: -1 auf alle Kosten
+- [INFO] Hippogreif: -2 auf alle Kosten (vereinfacht, Element-Filter TODO)
+- [INFO] Minimum: 0 (negative Kosten nicht möglich)
+
+**2025-11-24 21:45:** ACTIVATION ENDLOSSCHLEIFE GEFIXT! [CRITICAL FIX]
+- [OK] activated_card_ids Set hinzugefügt (trackt über card.id)
+- [OK] Jede Karte kann nur 1x pro Runde aktiviert werden
+- [OK] Liste wird nach jeder Aktivierung neu gefiltert
+- [OK] Salamander/Charybdis/etc. erscheinen nicht mehr mehrfach
+- [TEST] Salamander: 1. Aktivierung ✅, 2. Versuch → Liste leer ✅
+
+**2025-11-09 18:15:** UMLAUT-FIX - Encoding-Problem behoben! [FIX]
+- [OK] Alle Umlaute ersetzt: Ã¤->ae, Ã¶->oe, Ã¼->ue, ÃŸ->ss
+- [OK] In allen 3 Dateien durchgefÃ¼hrt
+- [OK] Display funktioniert jetzt korrekt
+- [OK] Terminal-Output sauber ohne Encoding-Fehler
+
+**2025-11-24 19:45:** ACTIVATION ENDLOSSCHLEIFE GEFIXT! [CRITICAL FIX]
+- [OK] Activation-Phase filtert jetzt nach can_execute
+- [OK] Nicht-aktivierbare Karten werden nicht angezeigt
+- [OK] Nach jeder Aktivierung: Liste wird neu gefiltert
+- [OK] Wenn keine aktivierbare Karte mehr: Automatisch nächster Spieler
+- [OK] Wassergeist braucht jetzt [3] Steine (can_execute_wassergeist)
+- [OK] Charybdis-Schleife behoben (wird nicht mehr angezeigt wenn keine [3])
+- [INFO] Endlosschleifen-Bug durch fehlendes Re-Filter nach Aktivierung
+
+**2025-11-24 19:30:** ZURÜCKRUFEN-EFFEKT GEFIXT! [MAJOR FIX]
+- [OK] Wichtel, Undine, Schlammiger Schleim, Luftgeist haben jetzt effect_function
+- [OK] IMMEDIATE: effect_actions werden ausgeführt
+- [OK] ACTIVATION: effect_function ruft zurück
+- [OK] execute_card_effect Timing-Logic komplett überarbeitet
+- [OK] 4 neue Funktionen in vale_card_effects_final.py
+- [INFO] Vorher wurde IMMEDIATE-Effekt nochmal in ACTIVATION ausgeführt!
+
+**2025-11-09 18:00:** WEITERE 4 BUGFIXES NACH USER-TESTING! [FIX]
+- [OK] Fehlende notes ergÃ¤nzt (Qilin, Sandriese, Salamander)
+- [OK] ACTIVATION zeigt jetzt was passiert (add_stones, add_vp mit Ausgabe)
+- [OK] SCORCH kopiert Effekt jetzt korrekt (execute_card_effect statt effect_function)
+- [OK] BASILISK zeigt Decision jetzt (handle_pending_decision in Activation-Phase)
+- [INFO] Scorch funktioniert jetzt mit ALLEN Karten (auch effect_actions)
+- [INFO] User-Testing zeigt viele versteckte Bugs auf - systematisches Testen nÃ¶tig!
+
+**2025-11-09 17:45:** 3 WEITERE BUGFIXES! [FIX]
+- [OK] TRITON OVERFLOW: Stone-Overflow wird jetzt behandelt (zeigt alle Steine)
+- [OK] BESCHWÃ–REN BEI VOLLEM TABLEAU: Blockiert mit Hinweis "Tableau ist voll!"
+- [OK] DRAGON-KARTEN INFO: Zeigen Nachricht wenn keine passenden Kreaturen vorhanden
+- [INFO] Ember/Gust/Boulder/Marina/Leviathan geben jetzt Feedback
+
+**2025-11-09 17:15:** 4 KRITISCHE BUGFIXES! [MAJOR FIX]
+- [OK] HYDRA DECISION funktioniert jetzt! (handle_pending_decision implementiert)
+- [OK] KOSTEN==0 Karten fragen nicht mehr nach Steinen ("kostenlos beschwÃ¶ren? y/n")
+- [OK] HESTIA erweitert Slots korrekt (expand_stone_slots wird jetzt ausgefÃ¼hrt)
+- [OK] PERSISTENT Effekte werden richtig ausgefÃ¼hrt (execute_card_effect BEFORE apply_stone_modifiers)
+- [OK] GRÃœNE FÃ„RBUNG fÃ¼r verfÃ¼gbare Befehle implementiert
+- [OK] Fehlende notes ergÃ¤nzt (Willow, Rudra)
+- [INFO] handle_pending_decision mit Rekursion fÃ¼r mehrere Decisions (Hydra!)
+
+**2025-11-09 17:00:** ERHABENER DJINN FIX + CAN_EXECUTE SYSTEM! [CRITICAL FIX]
+- [OK] can_execute_effect() in CardData richtig implementiert
+- [OK] Alle can_execute Funktionen ins CARD_EFFECTS Dictionary
+- [OK] Erhabener Djinn: can_execute_erhabener_djinn hinzugefÃ¼gt
+- [OK] Erhabener Djinn kann NUR aktiviert werden wenn andere ACTIVATION-Karte da ist
+- [OK] Decision wird korrekt angezeigt (Auswahl welche Karte kopiert wird)
+- [INFO] System funktioniert jetzt fÃ¼r ALLE Karten mit can_execute!
+
+**2025-11-09 16:45:** STONE OVERFLOW FIX + EXIT COMMAND + UMLAUTE! [FIX]
+- [OK] Stone-Overflow zeigt jetzt ALLE Steine (inkl. overflow) zur Auswahl
+- [OK] Spieler kann aus allen 6 Steinen die 2 zum Abwerfen wÃ¤hlen
+- [OK] EXIT-Command funktioniert Ã¼berall (beendet Spiel sofort)
+- [OK] Alle kaputten Umlaute gefixt (SchÃ¤del, GehÃ¶rnter, Phoenix, KÃ¶nigin, WalkÃ¼re)
+- [OK] vale_cards_database.py komplett bereinigt
+- [INFO] Fehlende notes TODO fÃ¼r nÃ¤chsten Chat
+
+**2025-11-09 16:15:** HYDRA FIX - Sequenzielle Entscheidungen! [FEATURE]
+- [OK] Hydra auf sequenzielle Entscheidungen umgebaut
+- [OK] Spieler sieht Ergebnis der 1. Wahl VOR der 2. Wahl
+- [OK] Gezogene Karten werden angezeigt (z.B. "Du ziehst: Salamander")
+- [OK] 2. Entscheidung zeigt nur verbleibende 3 Optionen
+- [INFO] Information Hiding fÃ¼r Bot-Training geplant (spÃ¤ter)
+- [INFO] Architektur: Engine (game) + Content (effects) + Data (database)
+
 **2025-11-08 17:00:** ARCHITEKTUR BEREINIGT - Doppelte Effekte gefixt! [FIX]
-- [OK] Walküre, Boreas, Ifrit korrigiert (VP statt Steine)
-- [OK] Redundante Funktionen gelöscht (78 → 32 Funktionen)
+- [OK] WalkÃƒÂ¼re, Boreas, Ifrit korrigiert (VP statt Steine)
+- [OK] Redundante Funktionen gelÃƒÂ¶scht (78 Ã¢â€ â€™ 32 Funktionen)
 - [OK] Saubere Architektur: 38 einfache (actions) + 32 komplexe (functions)
-- [OK] KEINE Doppel-Ausführung mehr!
+- [OK] KEINE Doppel-AusfÃƒÂ¼hrung mehr!
 - [OK] Kartenbeschreibungen erstellt und korrigiert
 - [DONE] Phase 2 komplett abgeschlossen!
 

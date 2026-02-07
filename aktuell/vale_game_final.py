@@ -59,6 +59,9 @@ class Player:
     # Stein-Werte (dynamisch durch PERSISTENT Karten)
     stone_values: Dict[int, int] = field(default_factory=lambda: {1: 1, 3: 3, 6: 6})
     
+    # Kosten-Modifier (durch PERSISTENT Karten wie Pegasus)
+    cost_modifier: int = 0  # Negative Werte = billiger
+    
     # Siegpunkte
     victory_points: int = 0
     
@@ -72,6 +75,12 @@ class Player:
     def can_afford(self, cost: int) -> bool:
         """Kann Spieler sich etwas leisten?"""
         return self.get_stone_value() >= cost
+    
+    def get_card_cost(self, card: CardData) -> int:
+        """Berechne tatsächliche Kosten einer Karte (mit Modifiern)"""
+        base_cost = card.cost
+        modified_cost = base_cost + self.cost_modifier
+        return max(0, modified_cost)  # Mindestens 0
     
     def add_stones(self, stone_types: List[int]) -> List[int]:
         """
@@ -116,18 +125,21 @@ class Player:
     
     def apply_stone_modifiers(self):
         """
-        Berechne stone_values basierend auf PERSISTENT Karten im Tableau
+        Berechne stone_values und cost_modifier basierend auf PERSISTENT Karten im Tableau
         Wird aufgerufen nach summon/free von PERSISTENT Karten
         """
         # Reset zu Standardwerten
         self.stone_values = {1: 1, 3: 3, 6: 6}
+        self.cost_modifier = 0
         
         # Durchlaufe alle PERSISTENT Karten und wende Modifikatoren an
         for card in self.tableau:
             if not card.has_timing(EffectTiming.PERSISTENT):
                 continue
             
-            # Agni: [1]  Wert 2
+            # === STONE MODIFIERS ===
+            
+            # Agni: [1] → Wert 2
             if card.name == "Agni":
                 self.stone_values[1] = 2
             
@@ -140,7 +152,17 @@ class Player:
                 self.stone_values[3] += 1
                 self.stone_values[6] += 1
             
-            # TODO: Weitere Stone-Modifier Karten hinzufgen
+            # === COST MODIFIERS ===
+            
+            # Pegasus: -1 auf alle Kosten
+            elif card.name == "Pegasus":
+                self.cost_modifier -= 1
+            
+            # Hippogreif: -2 auf LUFT Kosten (TODO: Element-spezifisch)
+            elif card.name == "Hippogreif":
+                self.cost_modifier -= 2  # Vereinfacht: -2 auf alles
+            
+            # TODO: Weitere Modifier Karten hinzufügen
     
     def expand_stone_slots(self, additional: int = 2):
         """Erweitere Stein-Slots (z.B. durch Hestia)"""
@@ -298,7 +320,9 @@ class ValeGame:
         """Triton: Wenn du [WATER] zhmst, erhalte [3],[3]"""
         card = context.get("card")
         if card and card.element == Element.WATER:
-            player.add_stones([3, 3])
+            overflow = player.add_stones([3, 3])
+            if overflow:
+                self._handle_stone_overflow(player, overflow)
             print(f"   Triton triggert: +[3],[3] (wegen WATER gezhmt)")
 
     
@@ -347,7 +371,7 @@ class ValeGame:
         """5. VP basierend auf Steinen (Anzahl oder Wert)"""
         if use_value:
             # Summiere WERTE aller Steine mit diesem base_type
-            total = sum(stone.value for stone in player.stones 
+            total = sum(player.stone_values[stone.base_type] for stone in player.stones 
                        if stone and stone.base_type == base_type)
             player.victory_points += total * vp_per
         else:
@@ -438,125 +462,157 @@ class ValeGame:
         Fhrt Karteneffekt aus fr gegebenes Timing
         Interpretiert effect_actions und ruft entsprechende Grundfunktionen auf
         """
+        # Für Karten mit IMMEDIATE + ACTIVATION:
+        # - effect_actions werden nur bei IMMEDIATE ausgeführt
+        # - effect_function wird beim richtigen Timing ausgeführt
+        
+        # Action-Types und ihre Timings
+        IMMEDIATE_ACTIONS = ["add_stones", "add_vp", "add_vp_per_creature", "add_vp_per_element",
+                            "add_vp_per_stone", "draw", "recall_self", "remove_stones",
+                            "swap_all_stones", "clear_all_stones_for_vp", "add_stones_per_creature",
+                            "add_stones_per_element", "move_to_deck"]
+        
+        PERSISTENT_ACTIONS = ["add_stone_modifier", "add_cost_modifier", "expand_stone_slots"]
+        
         # Durchlaufe alle effect_actions
-        for action in card.effect_actions:
-            action_type = action["type"]
-            
-            # 1. add_stones
-            if action_type == "add_stones":
-                self.add_stones(player, action["stones"])
-            
-            # 2. add_vp
-            elif action_type == "add_vp":
-                self.add_vp(player, action["amount"])
-            
-            # 3. add_vp_per_creature
-            elif action_type == "add_vp_per_creature":
-                filter_dict = action.get("filter", None)
-                self.add_vp_per_creature(player, action["vp_per"], filter_dict)
-            
-            # 4. add_vp_per_element
-            elif action_type == "add_vp_per_element":
-                self.add_vp_per_element(player, action["vp_per"])
-            
-            # 5. add_vp_per_stone
-            elif action_type == "add_vp_per_stone":
-                use_value = action.get("use_value", False)
-                self.add_vp_per_stone(player, action["vp_per"], action["base_type"], use_value)
-            
-            # 6. draw
-            elif action_type == "draw":
-                count = action.get("count", 1)
-                self.draw(player, count)
-            
-            # 7. recall_self
-            elif action_type == "recall_self":
-                self.recall(player, card)
-            
-            # 8. remove_stones
-            elif action_type == "remove_stones":
-                self.remove_stones(player, action["base_type"], action["count"])
-            
-            # 9. swap_all_stones
-            elif action_type == "swap_all_stones":
-                self.swap_all_stones(player, action["to_base_type"])
-            
-            # 10. clear_all_stones_for_vp
-            elif action_type == "clear_all_stones_for_vp":
-                # Yuki Onna: Lege alle Steine ab, erhalte VP = Wert
-                total = player.get_stone_value()
-                player.stones = [None] * len(player.stones)
-                player.victory_points += total
-            
-            # 11. add_stones_per_creature
-            elif action_type == "add_stones_per_creature":
-                # Flammenfuchs, Boreas: Erhalte [X] fr jede Kreatur
-                stone_type = action["stone_type"]
-                location = action.get("location", "hand")
-                creatures = player.hand if location == "hand" else player.tableau
+        if card.effect_actions:
+            for action in card.effect_actions:
+                action_type = action["type"]
                 
-                # Filter nach Element wenn vorhanden
-                if "element" in action:
-                    element = action["element"]
-                    if isinstance(element, str):
-                        from vale_cards_database import Element
-                        element = Element[element.upper()]
-                    creatures = [c for c in creatures if c.element == element]
+                # Prüfe ob diese Action zum aktuellen Timing passt
+                should_execute = False
                 
-                count = len(creatures)
-                self.add_stones(player, [stone_type] * count)
+                if action_type in IMMEDIATE_ACTIONS and timing == EffectTiming.IMMEDIATE:
+                    should_execute = True
+                elif action_type in PERSISTENT_ACTIONS and timing == EffectTiming.PERSISTENT:
+                    should_execute = True
+                
+                if not should_execute:
+                    continue  # Skip diese Action
             
-            # 12. add_stones_per_element
-            elif action_type == "add_stones_per_element":
-                # Walkre: Erhalte [1] fr jedes verschiedene Element
-                stone_type = action["stone_type"]
-                elements = set(card.element for card in player.tableau)
-                count = len(elements)
-                self.add_stones(player, [stone_type] * count)
+                # 1. add_stones
+                if action_type == "add_stones":
+                    stones = action["stones"]
+                    self.add_stones(player, stones)
+                    stones_str = ", ".join([f"[{s}]" for s in stones])
+                    print(f"   >> Erhalte {stones_str}")
             
-            # 13. move_to_deck
-            elif action_type == "move_to_deck":
-                # Tengu: Lege auf Deck
-                if card in player.tableau:
-                    player.tableau.remove(card)
-                    self.deck.append(card)
+                # 2. add_vp
+                elif action_type == "add_vp":
+                    amount = action["amount"]
+                    self.add_vp(player, amount)
+                    print(f"   >> Erhalte {amount} VP")
             
-            # PERSISTENT actions werden ignoriert (werden ber apply_stone_modifiers gehandhabt)
-            elif action_type in ["add_stone_modifier", "add_cost_modifier", "expand_stone_slots"]:
-                pass  # Diese werden NICHT hier ausgefhrt
+                # 3. add_vp_per_creature
+                elif action_type == "add_vp_per_creature":
+                    filter_dict = action.get("filter", None)
+                    self.add_vp_per_creature(player, action["vp_per"], filter_dict)
             
-            else:
-                print(f" Unbekannter action type: {action_type}")
-        
-        # Fhre special_function aus wenn vorhanden
-        if card.effect_function:
-            try:
-                from vale_card_effects_final import CARD_EFFECTS
-                effect_func = CARD_EFFECTS.get(card.effect_function)
-                if effect_func:
-                    effect_func(self, player)
+                # 4. add_vp_per_element
+                elif action_type == "add_vp_per_element":
+                    self.add_vp_per_element(player, action["vp_per"])
+            
+                # 5. add_vp_per_stone
+                elif action_type == "add_vp_per_stone":
+                    use_value = action.get("use_value", False)
+                    self.add_vp_per_stone(player, action["vp_per"], action["base_type"], use_value)
+            
+                # 6. draw
+                elif action_type == "draw":
+                    count = action.get("count", 1)
+                    self.draw(player, count)
+            
+                # 7. recall_self
+                elif action_type == "recall_self":
+                    self.recall(player, card)
+            
+                # 8. remove_stones
+                elif action_type == "remove_stones":
+                    self.remove_stones(player, action["base_type"], action["count"])
+            
+                # 9. swap_all_stones
+                elif action_type == "swap_all_stones":
+                    self.swap_all_stones(player, action["to_base_type"])
+            
+                # 10. clear_all_stones_for_vp
+                elif action_type == "clear_all_stones_for_vp":
+                    # Yuki Onna: Lege alle Steine ab, erhalte VP = Wert
+                    total = player.get_stone_value()
+                    player.stones = [None] * len(player.stones)
+                    player.victory_points += total
+            
+                # 11. add_stones_per_creature
+                elif action_type == "add_stones_per_creature":
+                    # Flammenfuchs, Boreas: Erhalte [X] fr jede Kreatur
+                    stone_type = action["stone_type"]
+                    location = action.get("location", "hand")
+                    creatures = player.hand if location == "hand" else player.tableau
+                
+                    # Filter nach Element wenn vorhanden
+                    if "element" in action:
+                        element = action["element"]
+                        if isinstance(element, str):
+                            from vale_cards_database import Element
+                            element = Element[element.upper()]
+                        creatures = [c for c in creatures if c.element == element]
+                
+                    count = len(creatures)
+                    self.add_stones(player, [stone_type] * count)
+            
+                # 12. add_stones_per_element
+                elif action_type == "add_stones_per_element":
+                    # Walkre: Erhalte [1] fr jedes verschiedene Element
+                    stone_type = action["stone_type"]
+                    elements = set(card.element for card in player.tableau)
+                    count = len(elements)
+                    self.add_stones(player, [stone_type] * count)
+            
+                # 13. move_to_deck
+                elif action_type == "move_to_deck":
+                    # Tengu: Lege auf Deck
+                    if card in player.tableau:
+                        player.tableau.remove(card)
+                        self.deck.append(card)
+            
+                # 14. expand_stone_slots
+                elif action_type == "expand_stone_slots":
+                    # Hestia: Erweitere Stein-Slots
+                    additional = action.get("additional", 2)
+                    player.expand_stone_slots(additional)
+            
+                # PERSISTENT modifiers werden nur gecheckt, nicht ausgefï¿½ï¿½hrt
+                elif action_type in ["add_stone_modifier", "add_cost_modifier"]:
+                    pass  # Diese werden Ã¼ber apply_stone_modifiers gehandhabt
+            
                 else:
-                    print(f" Funktion '{card.effect_function}' nicht in CARD_EFFECTS gefunden")
-            except Exception as e:
-                print(f" Fehler beim Ausfhren von '{card.effect_function}': {e}")
+                    print(f" Unbekannter action type: {action_type}")
         
-        # Pruefe ob es eine timing-spezifische Funktion gibt (z.B. effect_wichtel_activation)
-        # Fuer Karten mit mehreren Timings wie Wichtel
-        timing_suffix = f"_{timing.value}"  # z.B. "_activation" oder "_immediate"
-        timing_function_name = f"{card.id}_{timing.value}"  # z.B. "fire_004_activation"
         
-        # Versuche auch mit Kartennamen (z.B. "effect_wichtel_activation")
-        if card.name:
-            card_name_lower = card.name.lower().replace(" ", "_").replace("Ã¤", "ae").replace("Ã¶", "oe").replace("Ã¼", "ue")
-            timing_function_name_alt = f"effect_{card_name_lower}_{timing.value}"
+        # Führe effect_function aus wenn vorhanden (NUR beim richtigen Timing!)
+        if card.effect_function:
+            # Für Karten mit IMMEDIATE + ACTIVATION:
+            # - effect_actions = IMMEDIATE
+            # - effect_function = ACTIVATION
+            should_execute = False
             
-            try:
-                from vale_card_effects_final import CARD_EFFECTS
-                timing_effect_func = CARD_EFFECTS.get(timing_function_name_alt)
-                if timing_effect_func:
-                    timing_effect_func(self, player)
-            except:
-                pass  # Keine timing-spezifische Funktion gefunden - OK
+            if len(card.timings) > 1 and EffectTiming.IMMEDIATE in card.timings and EffectTiming.ACTIVATION in card.timings:
+                # Karten wie Wichtel, Undine, Schlammiger Schleim, Luftgeist
+                should_execute = (timing == EffectTiming.ACTIVATION)
+            else:
+                # Normale Karten mit nur einem Timing
+                should_execute = True
+            
+            if should_execute:
+                try:
+                    from vale_card_effects_final import CARD_EFFECTS
+                    effect_func = CARD_EFFECTS.get(card.effect_function)
+                    if effect_func:
+                        effect_func(self, player)
+                    else:
+                        print(f" Funktion '{card.effect_function}' nicht in CARD_EFFECTS gefunden")
+                except Exception as e:
+                    print(f" Fehler beim Ausfhren von '{card.effect_function}': {e}")
+    
     
     # ===== ENDE EFFEKT-INTERPRETER =====
     
@@ -669,34 +725,56 @@ class ValeGame:
     def _handle_stone_overflow(self, player: Player, overflow: List[int]):
         """
         Interaktive Auswahl wenn zu viele Steine
-        Spieler waehlt welche Steine er behalten will
+        Spieler waehlt welche Steine er aus ALLEN (inkl. overflow) abwerfen will
         """
         print(f"\n Du hast zu viele Steine! ({len(overflow)} Stein(e) zu viel)")
-        print(f"Waehle {len(overflow)} Stein(e) zum Abwerfen:\n")
+        print(f"Waehle {len(overflow)} Stein(e) zum Abwerfen aus ALLEN Steinen:\n")
         
-        # Zeige alle aktuellen Steine
-        for i, stone in enumerate(player.stones):
+        # Erstelle temporÃ¤re Liste ALLER Steine (aktuelle + overflow)
+        all_stones = []
+        for stone in player.stones:
             if stone:
-                value = player.stone_values[stone.base_type]
-                print(f"  [{i}] Stein mit Basis {stone.base_type} (Wert: {value})")
+                all_stones.append(stone)
+        
+        # FÃ¼ge overflow hinzu
+        for stone_type in overflow:
+            from vale_game_final import Stone
+            all_stones.append(Stone(base_type=stone_type))
+        
+        # Zeige ALLE Steine
+        for i, stone in enumerate(all_stones):
+            value = player.stone_values[stone.base_type]
+            print(f"  [{i}] Stein mit Basis {stone.base_type} (Wert: {value})")
         
         # Hole Input
         discard_cmd = input(f"\nSteine abwerfen (z.B. '0 2' fuer {len(overflow)} Steine) > ")
+        
+        # EXIT check
+        if discard_cmd.lower() == "exit":
+            print("\nSpiel beendet.")
+            exit(0)
+        
         try:
             discard_indices = [int(x) for x in discard_cmd.split()]
             
             if len(discard_indices) != len(overflow):
                 print(f" Fehler: Du musst genau {len(overflow)} Stein(e) abwerfen!")
-                # Wiederhole
                 return self._handle_stone_overflow(player, overflow)
             
-            # Entferne gewahlte Steine
-            for idx in sorted(discard_indices, reverse=True):
-                if 0 <= idx < len(player.stones) and player.stones[idx]:
-                    player.stones[idx] = None
-                else:
+            # Validiere Indices
+            for idx in discard_indices:
+                if idx < 0 or idx >= len(all_stones):
                     print(f" Fehler: Ungueltiger Index {idx}!")
                     return self._handle_stone_overflow(player, overflow)
+            
+            # Behalte nur die NICHT abgeworfenen Steine
+            kept_stones = [stone for i, stone in enumerate(all_stones) if i not in discard_indices]
+            
+            # Setze player.stones neu (fÃ¼lle bis max_stone_slots)
+            player.stones = [None] * player.max_stone_slots
+            for i, stone in enumerate(kept_stones):
+                if i < player.max_stone_slots:
+                    player.stones[i] = stone
             
             print(f"\n {len(overflow)} Stein(e) abgeworfen!")
             
@@ -732,11 +810,14 @@ class ValeGame:
         if len(player.tableau) >= player.max_tableau_size:
             return False
         
+        # Berechne tatsächliche Kosten (mit Modifiern)
+        actual_cost = player.get_card_cost(card)
+        
         # Prfe ob ausgewhlte Steine ausreichen
         total = sum(player.stone_values[player.stones[i].base_type] for i in stone_indices 
                    if 0 <= i < len(player.stones) and player.stones[i] is not None)
         
-        if total < card.cost:
+        if total < actual_cost:
             return False
         
         # NEU: Prfe ob IMMEDIATE-Effekt ausfhrbar ist
@@ -756,8 +837,11 @@ class ValeGame:
         player.hand.remove(card)
         player.tableau.append(card)
         
-        # PERSISTENT Effekt: Stone-Modifiers neu berechnen
+        # PERSISTENT Effekt ausfÃ¼hren (expand_stone_slots etc.)
         if card.has_timing(EffectTiming.PERSISTENT):
+            # Zuerst Effekt ausfÃ¼hren (z.B. expand_stone_slots)
+            self.execute_card_effect(card, player, EffectTiming.PERSISTENT)
+            # Dann Stone-Modifiers neu berechnen
             player.apply_stone_modifiers()
         
         # IMMEDIATE Effekt ausfhren
@@ -980,11 +1064,85 @@ undo_manager = UndoManager()
 # ===== INTERAKTIVE MENS =====
 
 def get_user_input(prompt: str = "> ") -> str:
-    """Hole User-Input (mit Fehlerbehandlung)"""
+    """Hole User-Input (mit Fehlerbehandlung und EXIT-Support)"""
     try:
-        return input(prompt).strip().lower()
+        user_input = input(prompt).strip().lower()
+        
+        # EXIT Ã¼berall mÃ¶glich
+        if user_input == "exit":
+            print("\nSpiel beendet.")
+            exit(0)
+        
+        return user_input
     except (EOFError, KeyboardInterrupt):
         return "quit"
+
+def handle_pending_decision(game: ValeGame, player: Player):
+    """
+    Zeige und handle ausstehende Entscheidung
+    Returns: True wenn erfolgreich, False bei Fehler
+    """
+    if not game.has_pending_decision():
+        return True
+    
+    decision = game.pending_decision
+    
+    # Zeige Prompt
+    print(f"\n>>> {decision.prompt}")
+    print()
+    
+    # Zeige Optionen
+    for i, option in enumerate(decision.options, 1):
+        if isinstance(option, dict) and "name" in option:
+            print(f"[{i}] {option['name']}")
+        elif hasattr(option, 'name'):
+            print(f"[{i}] {option.name}")
+        else:
+            print(f"[{i}] {str(option)}")
+    
+    print()
+    
+    # Hole Input
+    max_choices = decision.max_choices
+    if max_choices > 1:
+        prompt_text = f"Waehle {decision.min_choices}-{max_choices} Option(en) (z.B. '1 3') > "
+    else:
+        prompt_text = "Waehle 1 Option > "
+    
+    choice_cmd = get_user_input(prompt_text)
+    
+    try:
+        # Parse Choices
+        if max_choices > 1:
+            choices = [int(x)-1 for x in choice_cmd.split()]
+        else:
+            choices = [int(choice_cmd)-1]
+        
+        # Validiere
+        if len(choices) < decision.min_choices or len(choices) > decision.max_choices:
+            print(f"\n Fehler: Du musst {decision.min_choices}-{decision.max_choices} Option(en) waehlen!")
+            return handle_pending_decision(game, player)  # Retry
+        
+        # Validiere Indices
+        for idx in choices:
+            if idx < 0 or idx >= len(decision.options):
+                print(f"\n Fehler: Ungueltiger Index {idx+1}!")
+                return handle_pending_decision(game, player)  # Retry
+        
+        # LÃ¶se Decision auf
+        success = game.resolve_decision(choices)
+        if success:
+            # Check ob weitere Decision pending (z.B. Hydra 2. Wahl)
+            if game.has_pending_decision():
+                return handle_pending_decision(game, player)
+            return True
+        else:
+            print("\n Fehler beim Ausfuehren!")
+            return False
+    
+    except (ValueError, IndexError) as e:
+        print(f"\n Ungueltige Eingabe!")
+        return handle_pending_decision(game, player)  # Retry
 
 def interactive_draft_phase(game: ValeGame):
     """
@@ -1069,6 +1227,9 @@ def interactive_action_phase(game: ValeGame, player: Player):
     Interaktive Action-Phase fr einen Spieler
     SELL, TAME, SUMMON, FREE in beliebiger Reihenfolge
     """
+    # Berechne Modifiers zu Beginn der Phase (wichtig für cost_modifier!)
+    player.apply_stone_modifiers()
+    
     while True:
         # Display
         display_header(game.current_round)
@@ -1085,9 +1246,44 @@ def interactive_action_phase(game: ValeGame, player: Player):
         display_stones_and_vp(player)
         
         display_separator("-")
+        
+        # GrÃ¼ne FÃ¤rbung fÃ¼r verfÃ¼gbare Befehle
+        GREEN = "\033[92m"
+        RESET = "\033[0m"
+        
+        # PrÃ¼fe was mÃ¶glich ist
+        commands = []
+        
+        if player.drafted_cards:
+            commands.append(f"{GREEN}[v] Verkaufen{RESET}")
+            commands.append(f"{GREEN}[z] Zaehmen{RESET}")
+        else:
+            commands.append("[v] Verkaufen")
+            commands.append("[z] Zaehmen")
+        
+        if player.hand and len(player.tableau) < player.max_tableau_size and player.get_stone_value() >= 0:
+            commands.append(f"{GREEN}[b] Beschwoeren{RESET}")
+        else:
+            commands.append("[b] Beschwoeren")
+        
+        if player.tableau:
+            commands.append(f"{GREEN}[f] Freilassen{RESET}")
+        else:
+            commands.append("[f] Freilassen")
+        
+        # Immer verfÃ¼gbar
+        commands.append("[t] Tableau")
+        commands.append("[a] Ablagestapel")
+        commands.append(f"{GREEN}[u] Rueckgaengig{RESET}")
+        
+        if not player.drafted_cards:
+            commands.append(f"{GREEN}[x] Zug beenden{RESET}")
+        else:
+            commands.append("[x] Zug beenden")
+        
         print("Befehle:")
-        print("  [v] Verkaufen  | [z] Zaehmen     | [b] Beschwoeren | [f] Freilassen")
-        print("  [t] Tableau    | [a] Ablagestapel | [u] Rueckgaengig | [x] Zug beenden")
+        print("  " + "  | ".join(commands[:4]))
+        print("  " + "  | ".join(commands[4:]))
         
         # Input
         cmd = get_user_input()
@@ -1191,6 +1387,13 @@ def interactive_action_phase(game: ValeGame, player: Player):
                 input("\nWeiter mit ENTER...")
                 continue
             
+            # Pruefe ob Tableau voll ist
+            if len(player.tableau) >= player.max_tableau_size:
+                print(f"\n Tableau ist voll! ({player.max_tableau_size}/{player.max_tableau_size})")
+                print("Tipp: Benutze [f] Freilassen um Platz zu schaffen.")
+                input("\nWeiter mit ENTER...")
+                continue
+            
             print("\nWelche Karte beschwoeren?")
             for i, card in enumerate(player.hand, 1):
                 print(f"[{i}] {card.name} (Kosten: {card.cost})")
@@ -1203,15 +1406,49 @@ def interactive_action_phase(game: ValeGame, player: Player):
                 if 1 <= card_num <= len(player.hand):
                     card = player.hand[card_num - 1]
                     
+                    # Snapshot VOR der Aktion
+                    undo_manager.save_snapshot(game)
+                    
+                    # Berechne tatsächliche Kosten
+                    actual_cost = player.get_card_cost(card)
+                    
+                    # SPECIAL CASE: Tatsächliche Kosten == 0
+                    if actual_cost == 0:
+                        # Frage nur ob beschwÃ¶ren
+                        confirm = get_user_input(f"Beschwoere {card.name} kostenlos? (y/n) > ")
+                        if confirm == "y" or confirm == "yes" or confirm == "j" or confirm == "ja":
+                            success = game.summon_card(player, card, [])
+                            
+                            if success:
+                                print(f"\n {card.name} beschworen!")
+                                
+                                # Check ob Decision pending
+                                if game.has_pending_decision():
+                                    handle_pending_decision(game, player)
+                                
+                                input("\nWeiter mit ENTER...")
+                            else:
+                                print("\n Beschwoerung fehlgeschlagen!")
+                                input("\nWeiter mit ENTER...")
+                        else:
+                            print("\n BeschwÃ¶rung abgebrochen!")
+                            input("\nWeiter mit ENTER...")
+                        continue
+                    
                     # Kann der Spieler bezahlen?
+                    actual_cost = player.get_card_cost(card)
                     total = player.get_stone_value()
-                    if total < card.cost:
-                        print(f"\n Nicht genug Steine! Benoetigt: {card.cost}, Verfuegbar: {total}")
+                    if total < actual_cost:
+                        print(f"\n Nicht genug Steine! Benoetigt: {actual_cost}, Verfuegbar: {total}")
                         input("\nWeiter mit ENTER...")
                         continue
                     
                     # Waehle Steine
-                    print(f"\nBeschwoere {card.name} (Kosten: {card.cost})")
+                    cost_display = f"{card.cost}"
+                    if player.cost_modifier != 0:
+                        cost_display = f"{card.cost} → {actual_cost}"
+                    
+                    print(f"\nBeschwoere {card.name} (Kosten: {cost_display})")
                     print("Waehle Steine (z.B. '0 1' fuer die ersten zwei Steine):")
                     
                     for i, stone in enumerate(player.stones):
@@ -1228,7 +1465,7 @@ def interactive_action_phase(game: ValeGame, player: Player):
                                        for i in stone_indices 
                                        if i < len(player.stones) and player.stones[i])
                         
-                        if paid_value >= card.cost:
+                        if paid_value >= actual_cost:
                             # Snapshot VOR der Aktion
                             undo_manager.save_snapshot(game)
                             
@@ -1236,12 +1473,17 @@ def interactive_action_phase(game: ValeGame, player: Player):
                             
                             if success:
                                 print(f"\n {card.name} beschworen!")
+                                
+                                # Check ob Decision pending (z.B. Hydra)
+                                if game.has_pending_decision():
+                                    handle_pending_decision(game, player)
+                                
                                 input("\nWeiter mit ENTER...")
                             else:
                                 print("\n Beschwoerung fehlgeschlagen!")
                                 input("\nWeiter mit ENTER...")
                         else:
-                            print(f"\n Nicht genug Wert! Benoetigt: {card.cost}, Bezahlt: {paid_value}")
+                            print(f"\n Nicht genug Wert! Benoetigt: {actual_cost}, Bezahlt: {paid_value}")
                             input("\nWeiter mit ENTER...")
                     
                     except (ValueError, IndexError):
@@ -1331,15 +1573,20 @@ def interactive_activation_phase(game: ValeGame):
     
     # Gehe durch jeden Spieler
     for player in game.players:
-        # Finde alle Karten mit ACTIVATION
-        activation_cards = [c for c in player.tableau 
-                           if c.has_timing(EffectTiming.ACTIVATION)]
-        
-        if not activation_cards:
-            continue  # Dieser Spieler hat keine ACTIVATION-Karten
+        # Tracke welche Karten bereits aktiviert wurden (über card.id)
+        activated_card_ids = set()
         
         # Zeige Spieler-Turn
-        while activation_cards:
+        while True:
+            # Finde alle Karten mit ACTIVATION die noch nicht aktiviert wurden
+            activation_cards = [c for c in player.tableau 
+                               if c.has_timing(EffectTiming.ACTIVATION) and
+                                  c.can_execute_effect(game, player, EffectTiming.ACTIVATION) and
+                                  c.id not in activated_card_ids]  # ✅ Nicht schon aktiviert!
+            
+            if not activation_cards:
+                break  # Keine aktivierbaren Karten mehr -> nächster Spieler
+            
             display_header(game.current_round)
             display_all_players(game, player.id)
             display_phase_header("Activation-Phase")
@@ -1369,9 +1616,7 @@ def interactive_activation_phase(game: ValeGame):
                 if undo_manager.restore_snapshot(game):
                     print("\n Zug rueckgaengig gemacht!")
                     input("\nWeiter mit ENTER...")
-                    # Reload activation_cards nach Undo
-                    activation_cards = [c for c in player.tableau 
-                                      if c.has_timing(EffectTiming.ACTIVATION)]
+                    # Liste wird beim nächsten Loop neu gefiltert
                 else:
                     print("\n Kein Undo verfuegbar!")
                     input("\nWeiter mit ENTER...")
@@ -1386,19 +1631,20 @@ def interactive_activation_phase(game: ValeGame):
                         
                         card = activation_cards[card_num - 1]
                         
-                        # Pruefe ob ausfuehrbar
-                        if card.can_execute_effect(game, player, EffectTiming.ACTIVATION):
-                            # Fuehre Effekt aus
-                            game.execute_card_effect(card, player, EffectTiming.ACTIVATION)
-                            
-                            print(f"\n {card.name} aktiviert!")
-                            input("\nWeiter mit ENTER...")
-                            
-                            # Entferne aus Liste (wurde aktiviert)
-                            activation_cards.remove(card)
-                        else:
-                            print(f"\n {card.name} kann nicht aktiviert werden!")
-                            input("\nWeiter mit ENTER...")
+                        # Fuehre Effekt aus (can_execute wurde schon geprüft)
+                        game.execute_card_effect(card, player, EffectTiming.ACTIVATION)
+                        
+                        print(f"\n {card.name} aktiviert!")
+                        
+                        # Markiere als aktiviert (über card.id)
+                        activated_card_ids.add(card.id)
+                        
+                        # Check ob Decision pending (z.B. Basilisk, Erhabener Djinn)
+                        if game.has_pending_decision():
+                            handle_pending_decision(game, player)
+                        
+                        input("\nWeiter mit ENTER...")
+                        # Liste wird beim nächsten Loop neu gefiltert
                     else:
                         print(f"\n Ungueltige Nummer!")
                         input("\nWeiter mit ENTER...")
